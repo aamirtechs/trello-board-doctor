@@ -1,0 +1,1827 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trello Board Doctor - AamirTechs</title>
+<style>
+:root{--navy:#0b1f3a;--gold:#d4a72c;--bg:#f6f8fb;--ink:#1c2733;--muted:#5b6b7c;--line:#d9e1ea}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--navy);color:#fff;padding:28px 20px;border-bottom:4px solid var(--gold)}
+header .wrap{max-width:880px;margin:0 auto}
+header h1{margin:0 0 6px;font-size:1.6rem}
+header p{margin:0;color:#c8d4e4}
+main{max-width:880px;margin:24px auto;padding:0 20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(11,31,58,.08)}
+label{display:block;font-weight:600;margin:14px 0 6px}
+.card>label:first-child{margin-top:0}
+textarea{width:100%;min-height:180px;padding:10px;border:1px solid var(--line);border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem}
+input[type=text],input[type=number],select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:.95rem;width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:4px}
+.grid label{margin:0 0 6px}
+.checks{display:flex;flex-wrap:wrap;gap:16px;margin-top:10px}
+.checks label{margin:0;font-weight:400}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+button{background:var(--navy);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:.95rem;cursor:pointer}
+button.alt{background:#fff;color:var(--navy);border:1px solid var(--navy)}
+button.gold{background:var(--gold);color:#0b1f3a;font-weight:600}
+pre{background:#0b1f3a;color:#eef3f9;border-radius:8px;padding:16px;overflow-x:auto;white-space:pre-wrap;word-break:break-word;min-height:60px;font-size:.85rem}
+footer{max-width:880px;margin:0 auto 32px;padding:0 20px;color:var(--muted);font-size:.9rem}
+footer a{color:var(--navy)}
+.hint{color:var(--muted);font-size:.85rem;margin-top:6px;font-weight:400}
+</style>
+</head>
+<body>
+<header><div class="wrap"><h1>Trello Board Doctor</h1><p>Audit a Trello board CSV export offline: overdue, stale, unowned and unlabeled open cards, duplicate card ids and titles, Done-list checklist contradictions, label case variants, archived cards, and WIP-heavy lists.</p></div></header>
+<main><div class="card">
+<label for="file">Input CSV file</label>
+<input type="file" id="file" accept=".csv,text/csv">
+<label for="input">Or paste or drop the Trello board CSV export</label>
+<textarea id="input" spellcheck="false" placeholder="Paste a Trello board CSV export here, drop a CSV file on this box, or load the sample."></textarea>
+<label>Options</label>
+<div class="grid">
+<div><label for="opt-format">Output <span class="hint">(--format)</span></label><select id="opt-format"><option value="text">Text</option><option value="json">JSON</option><option value="csv">CSV</option></select></div>
+<div><label for="opt-as-of">As of <span class="hint">(--as-of)</span></label><input type="text" id="opt-as-of" placeholder="YYYY-MM-DD"></div>
+<div><label for="opt-stale-days">Stale days <span class="hint">(--stale-days)</span></label><input type="text" id="opt-stale-days" value="30"></div>
+<div><label for="opt-fail-on">Fail on <span class="hint">(--fail-on)</span></label><select id="opt-fail-on"><option value="error">Error</option><option value="warning">Warning</option><option value="never">Never</option></select></div>
+<div><label for="opt-max">Max examples <span class="hint">(--max-examples)</span></label><input type="number" id="opt-max" step="1" value="5"></div>
+</div>
+<div class="checks">
+<label><input type="checkbox" id="opt-json"> JSON (--json)</label>
+<label><input type="checkbox" id="opt-check"> Check (--check)</label>
+<label><input type="checkbox" id="opt-strict"> Strict (--strict)</label>
+<label><input type="checkbox" id="opt-verbose"> Verbose (--verbose)</label>
+</div>
+<div class="row"><button class="gold" id="run" type="button">Run check</button><button class="alt" id="sample" type="button">Load sample</button><button class="alt" id="download" type="button">Download report</button></div>
+<p class="hint">The report matches the CLI output exactly. In the CLI, --json is a shortcut for --format json, while --check, --strict and --fail-on only set the exit code, so they never change the printed report. An empty option field means the CLI default, and an empty as-of date means today. The sample loads with --as-of 2026-12-25 so its numbers match the README.</p>
+<label for="out">Report</label>
+<pre id="out">Your report will appear here.</pre>
+</div></main>
+<footer>
+<p>Built by AamirTechs. <a href="https://aamirtechs.github.io/">All tools</a> | <a href="https://github.com/aamirtechs/trello-board-doctor">Source</a></p>
+<p>Privacy: this tool runs 100% in your browser, nothing is uploaded.</p>
+</footer>
+<script id="core">
+// Pure logic port of trello_board_doctor.py. No DOM access
+// in this block.
+var PY_WS_CLASS = "\\t\\n\\v\\f\\r \\x1c-\\x1f\\x85\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+var PY_STRIP_RE = new RegExp("^[" + PY_WS_CLASS + "]+|[" + PY_WS_CLASS + "]+$", "g");
+var PY_WS_RUN_RE = new RegExp("[" + PY_WS_CLASS + "]+", "g");
+function pyStrip(s) { return String(s).replace(PY_STRIP_RE, ""); }
+function pySplitWs(s) {
+  return String(s).split(PY_WS_RUN_RE).filter(function (p) { return p !== ""; });
+}
+function cpLen(s) { return Array.from(String(s)).length; }
+function cpSlice(s, n) { return Array.from(String(s)).slice(0, n).join(""); }
+function cmpPyStr(a, b) {
+  var aa = Array.from(String(a)), bb = Array.from(String(b));
+  var n = Math.min(aa.length, bb.length);
+  for (var i = 0; i < n; i++) {
+    var ca = aa[i].codePointAt(0), cb = bb[i].codePointAt(0);
+    if (ca !== cb) return ca < cb ? -1 : 1;
+  }
+  return aa.length === bb.length ? 0 : (aa.length < bb.length ? -1 : 1);
+}
+function padRightCp(s, width) {
+  s = String(s);
+  var missing = width - cpLen(s);
+  return missing > 0 ? s + " ".repeat(missing) : s;
+}
+function padLeftCp(s, width) {
+  s = String(s);
+  var missing = width - cpLen(s);
+  return missing > 0 ? " ".repeat(missing) + s : s;
+}
+var NON_PRINTABLE_RE = /[\p{C}\p{Z}]/u;
+function hexPad(cp, w) { var h = cp.toString(16); while (h.length < w) h = "0" + h; return h; }
+function pyRepr(s) {
+  s = String(s);
+  var quote = "'";
+  if (s.indexOf("'") >= 0 && s.indexOf('"') < 0) quote = '"';
+  var out = quote;
+  for (const ch of s) {
+    var cp = ch.codePointAt(0);
+    if (ch === quote || ch === "\\") out += "\\" + ch;
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (cp === 0x20 || !NON_PRINTABLE_RE.test(ch)) out += ch;
+    else if (cp < 0x100) out += "\\x" + hexPad(cp, 2);
+    else if (cp < 0x10000) out += "\\u" + hexPad(cp, 4);
+    else out += "\\U" + hexPad(cp, 8);
+  }
+  return out + quote;
+}
+function UsageError(message) { var e = new Error(message); e.isUsageError = true; return e; }
+function pyJsonEscape(s) {
+  var out = '"';
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i), ch = s[i];
+    if (ch === '"') out += '\\"';
+    else if (ch === "\\") out += "\\\\";
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (ch === "\b") out += "\\b";
+    else if (ch === "\f") out += "\\f";
+    else if (c < 0x20 || c > 0x7e) {
+      var hex = c.toString(16);
+      while (hex.length < 4) hex = "0" + hex;
+      out += "\\u" + hex;
+    } else out += ch;
+  }
+  return out + '"';
+}
+function PyFloat(v) { return { __pyFloat: v }; }
+function pyFloatRepr(v) {
+  if (Number.isNaN(v)) return "nan";
+  if (v === Infinity) return "inf";
+  if (v === -Infinity) return "-inf";
+  if (v === 0) return Object.is(v, -0) ? "-0.0" : "0.0";
+  var sign = v < 0 ? "-" : "";
+  var expText = Math.abs(v).toExponential();
+  var ePos = expText.indexOf("e");
+  var mantissa = expText.slice(0, ePos);
+  var exp = parseInt(expText.slice(ePos + 1), 10);
+  var digits = mantissa.replace(".", "");
+  if (exp < -4 || exp >= 16) {
+    var mant = digits.charAt(0) +
+      (digits.length > 1 ? "." + digits.slice(1) : "");
+    var expDigits = String(Math.abs(exp));
+    if (expDigits.length < 2) expDigits = "0" + expDigits;
+    return sign + mant + "e" + (exp < 0 ? "-" : "+") + expDigits;
+  }
+  var intDigits = exp + 1;
+  if (intDigits <= 0)
+    return sign + "0." + "0".repeat(-intDigits) + digits;
+  if (digits.length <= intDigits)
+    return sign + digits + "0".repeat(intDigits - digits.length) + ".0";
+  return sign + digits.slice(0, intDigits) + "." + digits.slice(intDigits);
+}
+function pyJson(value, ind) {
+  var pad = " ".repeat(ind), pad2 = " ".repeat(ind + 2);
+  if (value === null || value === undefined) return "null";
+  if (value === true) return "true";
+  if (value === false) return "false";
+  if (typeof value === "object" && "__pyFloat" in value) {
+    var fv = value.__pyFloat;
+    if (Number.isNaN(fv)) return "NaN";
+    if (fv === Infinity) return "Infinity";
+    if (fv === -Infinity) return "-Infinity";
+    return pyFloatRepr(fv);
+  }
+  if (typeof value === "number" || typeof value === "bigint")
+    return String(value);
+  if (typeof value === "string") return pyJsonEscape(value);
+  if (Array.isArray(value)) {
+    if (!value.length) return "[]";
+    return "[\n" + value.map(function (item) {
+      return pad2 + pyJson(item, ind + 2);
+    }).join(",\n") + "\n" + pad + "]";
+  }
+  var keys = value instanceof Map ? Array.from(value.keys())
+                                  : Object.keys(value);
+  if (!keys.length) return "{}";
+  return "{\n" + keys.map(function (k) {
+    var v = value instanceof Map ? value.get(k) : value[k];
+    return pad2 + pyJsonEscape(k) + ": " + pyJson(v, ind + 2);
+  }).join(",\n") + "\n" + pad + "}";
+}
+
+// Datetimes keep their wall clock parts (what strftime and
+// .date() see) plus epochUs, the instant in microseconds,
+// so timezone offsets compare the way Python compares them.
+function daysFromCivil(y, m, d) {
+  var yy = m <= 2 ? y - 1 : y;
+  var era = Math.floor(yy / 400);
+  var yoe = yy - era * 400;
+  var mp = m > 2 ? m - 3 : m + 9;
+  var doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+  var doe = yoe * 365 + Math.floor(yoe / 4) -
+    Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+function civilFromDays(z) {
+  var zz = z + 719468;
+  var era = Math.floor(zz / 146097);
+  var doe = zz - era * 146097;
+  var yoe = Math.floor((doe - Math.floor(doe / 1460) +
+    Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  var y = yoe + era * 400;
+  var doy = doe - (365 * yoe + Math.floor(yoe / 4) -
+    Math.floor(yoe / 100));
+  var mp = Math.floor((5 * doy + 2) / 153);
+  var d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  var m = mp < 10 ? mp + 3 : mp - 9;
+  return [m <= 2 ? y + 1 : y, m, d];
+}
+function makeDateTime(y, mo, d, h, mi, s, us, offsetUs) {
+  h = h || 0; mi = mi || 0; s = s || 0; us = us || 0;
+  offsetUs = offsetUs || 0;
+  if (y < 1 || y > 9999 || mo < 1 || mo > 12 || d < 1)
+    return null;
+  var leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  var dim = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30,
+             31, 30, 31];
+  if (d > dim[mo - 1]) return null;
+  if (h > 23 || mi > 59 || s > 59 || us > 999999) return null;
+  var days = daysFromCivil(y, mo, d);
+  return { y: y, mo: mo, d: d, h: h, mi: mi, s: s, us: us,
+           days: days,
+           epochUs: (BigInt(days * 86400 + h * 3600 +
+                     mi * 60 + s) * 1000000n +
+                     BigInt(us)) - BigInt(offsetUs) };
+}
+function pad2(n) { return (n < 10 ? "0" : "") + n; }
+function padYear(y) {
+  var t = String(y);
+  while (t.length < 4) t = "0" + t;
+  return t;
+}
+function isoDay(dt) {
+  return padYear(dt.y) + "-" + pad2(dt.mo) + "-" + pad2(dt.d);
+}
+function fmtDayTime(dt) {
+  return isoDay(dt) + " " + pad2(dt.h) + ":" + pad2(dt.mi);
+}
+function diffDays(a, b) {
+  // Python timedelta.days floors toward negative infinity.
+  var diff = a.epochUs - b.epochUs;
+  var q = diff / 86400000000n;
+  if (diff % 86400000000n !== 0n && diff < 0n) q -= 1n;
+  return Number(q);
+}
+function isoCalendarDays(days) {
+  var dow = ((days + 3) % 7 + 7) % 7 + 1;
+  var thursday = days + (4 - dow);
+  var isoYear = civilFromDays(thursday)[0];
+  var jan1 = daysFromCivil(isoYear, 1, 1);
+  var week = Math.floor((thursday - jan1) / 7) + 1;
+  return [isoYear, week];
+}
+
+var MONTHS_SHORT = ["jan", "feb", "mar", "apr", "may", "jun",
+                    "jul", "aug", "sep", "oct", "nov", "dec"];
+var MONTHS_LONG = ["january", "february", "march", "april",
+                   "may", "june", "july", "august",
+                   "september", "october", "november",
+                   "december"];
+var TIMESTAMP_FORMATS = [
+  "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M",
+  "%Y-%m-%d", "%d/%b/%y %I:%M %p", "%d/%b/%Y %I:%M %p",
+  "%d/%b/%y %H:%M", "%d/%b/%Y %H:%M", "%d/%b/%y", "%d/%b/%Y",
+  "%d %b %Y %H:%M", "%d %b %Y", "%b %d %Y %I:%M %p",
+  "%b %d %Y %H:%M", "%b %d %Y", "%B %d %Y %I:%M %p",
+  "%B %d %Y", "%d %B %Y", "%Y/%m/%d %H:%M", "%Y/%m/%d",
+  "%d/%m/%Y %H:%M", "%m/%d/%Y %H:%M", "%d/%m/%Y", "%m/%d/%Y",
+  "%d-%m-%Y", "%m-%d-%Y"
+];
+
+function parseIsoTime(rest) {
+  // Time part after the date separator, with an optional
+  // timezone offset. Returns null when it does not parse.
+  var m = /^(\d{2})(?::(\d{2})(?::(\d{2}))?|(\d{2})(\d{2})?)?(?:[.,](\d+))?(.*)$/
+    .exec(rest);
+  if (!m) return null;
+  var h = parseInt(m[1], 10);
+  var mi = m[2] !== undefined ? parseInt(m[2], 10)
+         : (m[4] !== undefined ? parseInt(m[4], 10) : 0);
+  var hasMinute = m[2] !== undefined || m[4] !== undefined;
+  var s = m[3] !== undefined ? parseInt(m[3], 10)
+        : (m[5] !== undefined ? parseInt(m[5], 10) : 0);
+  var hasSecond = m[3] !== undefined || m[5] !== undefined;
+  var us = 0;
+  if (m[6] !== undefined) {
+    var frac = m[6];
+    if (hasSecond) {
+      us = parseInt((frac + "000000").slice(0, 6), 10);
+    } else {
+      var unitUs = hasMinute ? 60000000 : 3600000000;
+      var extra = Math.floor(
+        parseInt(frac.slice(0, 9), 10) * unitUs /
+        Math.pow(10, Math.min(frac.length, 9)));
+      if (hasMinute) { s = Math.floor(extra / 1000000); us = extra % 1000000; }
+      else {
+        mi = Math.floor(extra / 60000000);
+        var rem = extra % 60000000;
+        s = Math.floor(rem / 1000000); us = rem % 1000000;
+      }
+    }
+  }
+  var tz = m[7];
+  var offsetUs = 0;
+  if (tz !== "") {
+    var tm = /^([+-])(\d{2})(?::(\d{2})(?::(\d{2})(?:[.,](\d+))?)?|(\d{2})(\d{2})?)?$/
+      .exec(tz);
+    if (!tm) return null;
+    var oh = parseInt(tm[2], 10);
+    var om = tm[3] !== undefined ? parseInt(tm[3], 10)
+           : (tm[6] !== undefined ? parseInt(tm[6], 10) : 0);
+    var os = tm[4] !== undefined ? parseInt(tm[4], 10)
+           : (tm[7] !== undefined ? parseInt(tm[7], 10) : 0);
+    var ous = tm[5] !== undefined
+      ? parseInt((tm[5] + "000000").slice(0, 6), 10) : 0;
+    var totalUs = ((oh * 3600 + om * 60 + os) * 1000000) + ous;
+    if (totalUs >= 86400000000) return null;
+    offsetUs = tm[1] === "-" ? -totalUs : totalUs;
+  }
+  return [h, mi, s, us, offsetUs];
+}
+
+function parseIsoDatetime(text) {
+  var m = /^(\d{4})-?W(\d{2})-?(\d)([\s\S]*)$/.exec(text);
+  if (m) {
+    var wy = parseInt(m[1], 10), week = parseInt(m[2], 10);
+    var wdow = parseInt(m[3], 10);
+    if (week < 1 || week > 53 || wdow < 1 || wdow > 7)
+      return null;
+    var jan4 = daysFromCivil(wy, 1, 4);
+    var jan4Dow = ((jan4 + 3) % 7 + 7) % 7;
+    var days = jan4 - jan4Dow + (week - 1) * 7 + (wdow - 1);
+    var cal = isoCalendarDays(days);
+    if (cal[0] !== wy || cal[1] !== week) return null;
+    var ymd = civilFromDays(days);
+    return finishIso(ymd[0], ymd[1], ymd[2], m[4]);
+  }
+  m = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2}))([\s\S]*)$/
+    .exec(text);
+  if (!m) return null;
+  var y = parseInt(m[1], 10);
+  var mo = parseInt(m[2] !== undefined ? m[2] : m[4], 10);
+  var d = parseInt(m[3] !== undefined ? m[3] : m[5], 10);
+  return finishIso(y, mo, d, m[6]);
+}
+function finishIso(y, mo, d, rest) {
+  if (rest === "") return makeDateTime(y, mo, d, 0, 0, 0, 0, 0);
+  // Python fromisoformat accepts any single separator
+  // character between the date and the time.
+  var time = parseIsoTime(rest.slice(1));
+  if (time === null) return null;
+  return makeDateTime(y, mo, d, time[0], time[1], time[2],
+                      time[3], time[4]);
+}
+
+function strptimePattern(fmt) {
+  var pattern = "^", fields = [];
+  for (var i = 0; i < fmt.length; i++) {
+    var ch = fmt[i];
+    if (ch === "%" && i + 1 < fmt.length) {
+      var code = fmt[++i];
+      fields.push(code);
+      if (code === "Y") pattern += "(\\d{4})";
+      else if (code === "y") pattern += "(\\d{1,2})";
+      else if (code === "b") pattern += "(" + MONTHS_SHORT.join("|") + ")";
+      else if (code === "B") pattern += "(" + MONTHS_LONG.join("|") + ")";
+      else if (code === "p") pattern += "(am|pm)";
+      else pattern += "(\\d{1,2})";
+    } else if (ch === " ") {
+      pattern += "[" + PY_WS_CLASS + "]+";
+    } else {
+      pattern += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  return [new RegExp(pattern + "$", "i"), fields];
+}
+var STRPTIME_PATTERNS = TIMESTAMP_FORMATS.map(strptimePattern);
+
+function tryStrptime(text) {
+  for (var i = 0; i < STRPTIME_PATTERNS.length; i++) {
+    var m = STRPTIME_PATTERNS[i][0].exec(text);
+    if (!m) continue;
+    var fields = STRPTIME_PATTERNS[i][1];
+    var y = 1900, mo = 1, d = 1, h = 0, mi = 0, s = 0;
+    var hour12 = null, ampm = null, valid = true;
+    for (var j = 0; j < fields.length; j++) {
+      var value = m[j + 1], code = fields[j];
+      if (code === "Y") y = parseInt(value, 10);
+      else if (code === "y") {
+        var yy = parseInt(value, 10);
+        y = yy <= 68 ? 2000 + yy : 1900 + yy;
+      } else if (code === "m") mo = parseInt(value, 10);
+      else if (code === "d") d = parseInt(value, 10);
+      else if (code === "b")
+        mo = MONTHS_SHORT.indexOf(value.toLowerCase()) + 1;
+      else if (code === "B")
+        mo = MONTHS_LONG.indexOf(value.toLowerCase()) + 1;
+      else if (code === "H") h = parseInt(value, 10);
+      else if (code === "I") hour12 = parseInt(value, 10);
+      else if (code === "M") mi = parseInt(value, 10);
+      else if (code === "S") s = parseInt(value, 10);
+      else if (code === "p") ampm = value.toLowerCase();
+    }
+    if (hour12 !== null) {
+      if (hour12 < 1 || hour12 > 12) valid = false;
+      else if (ampm === "pm") h = hour12 === 12 ? 12 : hour12 + 12;
+      else h = hour12 === 12 ? 0 : hour12;
+    }
+    if (!valid) continue;
+    var parsed = makeDateTime(y, mo, d, h, mi, s, 0, 0);
+    if (parsed !== null) return parsed;
+  }
+  return null;
+}
+
+function parseTimestamp(text) {
+  if (text === null || text === undefined) return null;
+  text = pyStrip(text);
+  if (!text) return null;
+  var candidate = pySplitWs(text.replace(/,/g, " ")).join(" ");
+  var isoCandidate = text;
+  if (/[Zz]$/.test(isoCandidate))
+    isoCandidate = isoCandidate.slice(0, -1) + "+00:00";
+  var parsed = parseIsoDatetime(isoCandidate);
+  if (parsed !== null) return parsed;
+  return tryStrptime(candidate);
+}
+
+var DIGIT_BLOCK_STARTS = [
+  0x0030, 0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6,
+  0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6,
+  0x0D66, 0x0DE6, 0x0E50, 0x0ED0, 0x0F20, 0x1040,
+  0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80,
+  0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620,
+  0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0,
+  0xFF10, 0x104A0, 0x10D30, 0x11066, 0x110F0,
+  0x11136, 0x111D0, 0x112F0, 0x11450, 0x114D0,
+  0x11650, 0x116C0, 0x11730, 0x118E0, 0x11950,
+  0x11C50, 0x11D50, 0x11DA0, 0x11F50, 0x16A60,
+  0x16AC0, 0x16B50, 0x1D7CE, 0x1D7D8, 0x1D7E2,
+  0x1D7EC, 0x1D7F6, 0x1E140, 0x1E2F0
+];
+function asciiDigits(text) {
+  var out = "";
+  for (const ch of text) {
+    var cp = ch.codePointAt(0), mapped = null;
+    for (var i = 0; i < DIGIT_BLOCK_STARTS.length; i++) {
+      var start = DIGIT_BLOCK_STARTS[i];
+      if (cp >= start && cp <= start + 9) {
+        mapped = String(cp - start);
+        break;
+      }
+    }
+    out += mapped === null ? ch : mapped;
+  }
+  return out;
+}
+function pyFloat(text) {
+  if (text === null || text === undefined) return null;
+  var value = asciiDigits(pyStrip(text));
+  var m = /^([+-]?)(inf(?:inity)?|nan)$/i.exec(value);
+  if (m) {
+    if (/nan/i.test(m[2])) return NaN;
+    return m[1] === "-" ? -Infinity : Infinity;
+  }
+  var digitPart = "\\d(?:_?\\d)*";
+  var pattern = new RegExp(
+    "^[+-]?(?:(?:" + digitPart + ")?\\.(?:" + digitPart +
+    ")|(?:" + digitPart + ")\\.?)(?:[eE][+-]?(?:" +
+    digitPart + "))?$");
+  if (!pattern.test(value)) return null;
+  return Number(value.replace(/_/g, ""));
+}
+
+var VERSION = "1.0.0";
+var DEFAULT_STALE_DAYS = 30;
+var DEFAULT_MAX_EXAMPLES = 5;
+var OLD_OPEN_DAYS = 90;
+var WIP_MIN_CARDS = 8;
+var WIP_SHARE = 0.33;
+var DONE_LIST_WORDS = ["done", "complete", "completed",
+  "closed", "shipped", "finished", "resolved",
+  "released", "deployed", "live", "merged"];
+var IN_PROGRESS_LIST_WORDS = ["in progress", "doing",
+  "working", "in review", "review", "active", "started",
+  "wip", "qa", "testing", "in flight", "progress"];
+var NO_PERSON = ["", "unassigned", "none", "-",
+  "anonymous", "n/a", "na", "no members"];
+var PLACEHOLDER_TITLES = ["", "noname", "none", "na",
+  "untitled", "notitle", "test", "testing", "tbd",
+  "newcard", "newtask"];
+var TRUE_WORDS = ["true", "yes", "y", "1", "complete",
+  "completed", "checked", "done", "x"];
+var FALSE_WORDS = ["false", "no", "n", "0", "incomplete",
+  "unchecked", "not complete", "open"];
+var FIELD_HEADERS = [
+  ["card_id", ["card id", "id", "short id",
+    "card short id", "key"]],
+  ["list", ["list", "list name", "status", "column",
+    "stage", "card list"]],
+  ["title", ["title", "card name", "name",
+    "card title", "summary"]],
+  ["description", ["description", "desc", "details",
+    "card description"]],
+  ["members", ["members", "member", "assignee",
+    "assigned to", "owners", "owner", "card members"]],
+  ["labels", ["labels", "label", "tags", "tag",
+    "card labels"]],
+  ["due", ["due date", "due", "deadline", "due at",
+    "due on"]],
+  ["due_complete", ["due complete", "due completed",
+    "due date complete", "marked complete",
+    "due date completed"]],
+  ["created", ["created", "date created", "created at",
+    "creation date", "date opened"]],
+  ["last_activity", ["last activity",
+    "last activity date", "date last activity",
+    "updated", "updated at", "last updated", "modified",
+    "last modified"]],
+  ["checklist", ["checklist", "checklist progress",
+    "checklists", "checklist status",
+    "checklist items"]],
+  ["checklist_complete", ["checklist complete",
+    "checklists complete", "checklist items complete",
+    "completed checklist items", "checklist completed",
+    "checklist done"]],
+  ["checklist_total", ["checklist total",
+    "checklist items total", "total checklist items",
+    "checklist count"]],
+  ["attachments", ["attachments", "attachments count",
+    "attachment count", "number of attachments",
+    "attachment"]],
+  ["url", ["card url", "url", "link", "card link"]],
+  ["archived", ["archived", "is archived",
+    "archive status", "card archived"]]
+];
+var DATE_FIELDS = [
+  ["created", "Created"],
+  ["last_activity", "Last Activity"],
+  ["due", "Due Date"]
+];
+var SKIPPED_BY_FIELD = [
+  ["card_id", "duplicate and empty card id checks"],
+  ["list", "done-list, in-progress, missing-list and " +
+    "WIP-heavy list checks"],
+  ["title", "blank title and duplicate title checks"],
+  ["description", "missing description checks"],
+  ["members", "no-member checks"],
+  ["labels", "missing label and label case checks"],
+  ["due", "overdue and due date checks"],
+  ["due_complete", "due-complete flag checks"],
+  ["created", "very old card and created date checks"],
+  ["last_activity", "stale card checks (created date " +
+    "used instead when present)"],
+  ["checklist", "checklist progress checks"],
+  ["attachments", "attachment count checks"],
+  ["url", "missing card URL checks"],
+  ["archived", "archived card checks"]
+];
+
+function normalizeHeader(name) {
+  var cleaned = pyStrip(name).toLowerCase()
+    .replace(/^\ufeff+/, "");
+  cleaned = cleaned.replace(/[_\-()\/:.]/g, " ");
+  return pySplitWs(cleaned).join(" ");
+}
+var ALNUM_RE = /[\p{L}\p{N}]/u;
+function normalizeTitle(text) {
+  if (text === null || text === undefined) return "";
+  var out = "";
+  for (const ch of pyStrip(text).toLowerCase()) {
+    if (ALNUM_RE.test(ch)) out += ch;
+  }
+  return out;
+}
+function isPlaceholderTitle(text) {
+  return PLACEHOLDER_TITLES.indexOf(
+    normalizeTitle(text)) >= 0;
+}
+function classifyList(text) {
+  if (text === null || text === undefined)
+    return "missing";
+  var cleaned = pySplitWs(pyStrip(text).toLowerCase()
+    .replace(/-/g, " ").replace(/_/g, " ")).join(" ");
+  if (!cleaned) return "missing";
+  for (var i = 0; i < DONE_LIST_WORDS.length; i++)
+    if (cleaned.indexOf(DONE_LIST_WORDS[i]) >= 0)
+      return "done";
+  for (var j = 0; j < IN_PROGRESS_LIST_WORDS.length; j++)
+    if (cleaned.indexOf(IN_PROGRESS_LIST_WORDS[j]) >= 0)
+      return "in-progress";
+  return "open";
+}
+function splitListCell(text) {
+  if (text === null || text === undefined) return [];
+  return text.split(/[;,]/).map(pyStrip)
+    .filter(function (item) { return item !== ""; });
+}
+function parseBool(text) {
+  if (text === null || text === undefined) return null;
+  var cleaned = pySplitWs(pyStrip(text).toLowerCase()
+    .replace(/_/g, " ")).join(" ");
+  if (TRUE_WORDS.indexOf(cleaned) >= 0) return true;
+  if (FALSE_WORDS.indexOf(cleaned) >= 0) return false;
+  return null;
+}
+function parseCount(text) {
+  if (text === null || text === undefined ||
+      !pyStrip(text)) return [null, false];
+  var value = pyFloat(pyStrip(text));
+  if (value === null) return [null, true];
+  if (value < 0 || !Number.isInteger(value))
+    return [null, true];
+  return [value, false];
+}
+function parseChecklist(text) {
+  if (text === null || text === undefined ||
+      !pyStrip(text)) return [null, null, null, false];
+  var cleaned = asciiDigits(pyStrip(text));
+  var ws = "[" + PY_WS_CLASS + "]*";
+  var m = new RegExp("^(\\d+)" + ws + "(?:/|of)" + ws +
+    "(\\d+)$", "i").exec(cleaned);
+  if (m) return [parseInt(m[1], 10),
+    parseInt(m[2], 10), null, false];
+  m = new RegExp("^(\\d+(?:\\.\\d+)?)" + ws + "%$")
+    .exec(cleaned);
+  if (m) {
+    var percent = parseFloat(m[1]);
+    if (percent > 100) return [null, null, null, true];
+    return [null, null, percent, false];
+  }
+  return [null, null, null, true];
+}
+function defaultOpts() {
+  return {
+    stale_days: DEFAULT_STALE_DAYS,
+    max_examples: DEFAULT_MAX_EXAMPLES,
+    verbose: false
+  };
+}
+
+function parseCsvText(text, asOf) {
+  var findings = [];
+  var cards = [];
+  var rawText = text === undefined || text === null
+    ? "" : String(text);
+  // The CLI opens files as utf-8-sig, which drops one
+  // leading byte order mark.
+  if (rawText.startsWith("\ufeff"))
+    rawText = rawText.slice(1);
+  var rows = parseCsvRows(rawText);
+  if (!rows.length)
+    throw UsageError(
+      "<text> is empty, no header row found");
+  var header = rows[0];
+  var normalized = header.map(normalizeHeader);
+  var columns = {};
+  var spellingsByField = {};
+  FIELD_HEADERS.forEach(function (pair) {
+    spellingsByField[pair[0]] = pair[1];
+    var indexes = [];
+    pair[1].forEach(function (spelling) {
+      normalized.forEach(function (name, index) {
+        if (name === spelling) indexes.push(index);
+      });
+    });
+    if (indexes.length) {
+      columns[pair[0]] = Array.from(new Set(indexes))
+        .sort(function (a, b) { return a - b; });
+    }
+  });
+  if (!columns.card_id && !columns.title) {
+    throw UsageError(
+      "<text> has no Card ID column (aliases tried: " +
+      spellingsByField.card_id.join(", ") +
+      ") and no Card Name column (aliases tried: " +
+      spellingsByField.title.join(", ") +
+      "), so it does not look like a Trello board " +
+      "export (header is: " +
+      header.map(pyStrip).join(", ") + ")");
+  }
+  function cell(row, field) {
+    var indexes = columns[field] || [];
+    for (var i = 0; i < indexes.length; i++) {
+      var value = pyStrip(row[indexes[i]]);
+      if (value) return value;
+    }
+    return "";
+  }
+  var hasChecklist = !!(columns.checklist ||
+    columns.checklist_complete ||
+    columns.checklist_total);
+  var seenIds = new Set();
+  for (var r = 1; r < rows.length; r++) {
+    var lineNumber = r + 1, row = rows[r];
+    if (!row.length || row.every(function (value) {
+          return !pyStrip(value);
+        })) continue;
+    if (row.length !== header.length) {
+      findings.push({
+        card: "row " + lineNumber,
+        code: "malformed-row", severity: "error",
+        message: "row has " + row.length +
+          " fields but the header has " + header.length +
+          ", so the row was skipped",
+        line: lineNumber
+      });
+      continue;
+    }
+    var rawId = cell(row, "card_id");
+    var cardId = rawId || "row " + lineNumber;
+    if (columns.card_id && !rawId) {
+      findings.push({
+        card: cardId, code: "empty-card-id",
+        severity: "error",
+        message: "row has no card id, so the card is " +
+          "reported by its row number",
+        line: lineNumber
+      });
+    } else if (rawId) {
+      var key = rawId.toLowerCase();
+      if (seenIds.has(key)) {
+        findings.push({
+          card: cardId, code: "duplicate-card-id",
+          severity: "error",
+          message: "card id appears more than once in " +
+            "the export, so merged exports " +
+            "duplicated the card",
+          line: lineNumber
+        });
+      } else {
+        seenIds.add(key);
+      }
+    }
+    var title = cell(row, "title");
+    if (columns.title && isPlaceholderTitle(title)) {
+      var detail = !pyStrip(title)
+        ? "card has an empty title"
+        : "card title " + pyRepr(title) +
+          " is a bare placeholder";
+      findings.push({
+        card: cardId, code: "empty-title",
+        severity: "error",
+        message: detail + ", so the card cannot be " +
+          "searched or triaged by title",
+        line: lineNumber
+      });
+    }
+    var members = splitListCell(cell(row, "members"))
+      .filter(function (name) {
+        return NO_PERSON.indexOf(
+          pyStrip(name).toLowerCase()) < 0;
+      });
+    var dueCompleteRaw = cell(row, "due_complete");
+    var dueComplete = parseBool(dueCompleteRaw);
+    var archivedRaw = cell(row, "archived");
+    var archivedFlag = parseBool(archivedRaw);
+    var isArchived = !!(archivedFlag === true ||
+      (archivedRaw && archivedFlag === null &&
+       parseTimestamp(archivedRaw) !== null));
+    var cl = parseChecklist(cell(row, "checklist"));
+    var clComplete = cl[0], clTotal = cl[1],
+        clPercent = cl[2], clInvalid = cl[3];
+    var completeRaw = cell(row, "checklist_complete");
+    var totalRaw = cell(row, "checklist_total");
+    if (completeRaw || totalRaw) {
+      var pc = parseCount(completeRaw);
+      var pt = parseCount(totalRaw);
+      if (pc[1] || pt[1]) {
+        clInvalid = true;
+      } else {
+        if (pc[0] !== null) clComplete = pc[0];
+        if (pt[0] !== null) clTotal = pt[0];
+        clPercent = null;
+      }
+    }
+    if (clComplete !== null && clTotal !== null &&
+        clComplete > clTotal) clInvalid = true;
+    if (clInvalid) {
+      findings.push({
+        card: cardId, code: "invalid-checklist",
+        severity: "error",
+        message: "checklist progress " +
+          pyRepr(cell(row, "checklist") ||
+            completeRaw + "/" + totalRaw) +
+          " does not add up (complete cannot pass " +
+          "total, and counts cannot be negative or " +
+          "unreadable), so progress reports will " +
+          "misread this card",
+        line: lineNumber
+      });
+    }
+    var attachmentsRaw = cell(row, "attachments");
+    var att = parseCount(attachmentsRaw);
+    if (att[1]) {
+      findings.push({
+        card: cardId, code: "invalid-attachments",
+        severity: "error",
+        message: "attachments count " +
+          pyRepr(attachmentsRaw) + " is not a " +
+          "non-negative whole number, so attachment " +
+          "reports will skip or misread this card",
+        line: lineNumber
+      });
+    }
+    var listName = cell(row, "list");
+    var record = {
+      card_id: cardId,
+      raw_id: rawId,
+      list: listName,
+      list_class: classifyList(listName),
+      has_list_column: !!columns.list,
+      title: title,
+      has_title_column: !!columns.title,
+      description: cell(row, "description"),
+      has_description_column: !!columns.description,
+      members: members,
+      has_members_column: !!columns.members,
+      labels: splitListCell(cell(row, "labels")),
+      has_labels_column: !!columns.labels,
+      due_complete: dueComplete,
+      due_complete_raw: dueCompleteRaw,
+      has_due_complete_column: !!columns.due_complete,
+      checklist_complete: clComplete,
+      checklist_total: clTotal,
+      checklist_percent: clPercent,
+      checklist_invalid: clInvalid,
+      has_checklist_column: hasChecklist,
+      attachments: att[0],
+      has_attachments_column: !!columns.attachments,
+      url: cell(row, "url"),
+      has_url_column: !!columns.url,
+      is_archived: isArchived,
+      has_archived_column: !!columns.archived,
+      line: lineNumber,
+      created: null, created_blank: false,
+      has_created_column: !!columns.created,
+      last_activity: null, last_activity_blank: false,
+      has_last_activity_column:
+        !!columns.last_activity,
+      due: null, due_blank: false,
+      has_due_column: !!columns.due
+    };
+    DATE_FIELDS.forEach(function (pair) {
+      var field = pair[0], label = pair[1];
+      if (!columns[field]) return;
+      var raw = cell(row, field);
+      if (!raw) {
+        record[field + "_blank"] = true;
+        return;
+      }
+      var parsed = parseTimestamp(raw);
+      if (parsed === null) {
+        findings.push({
+          card: cardId, code: "invalid-date",
+          severity: "error",
+          message: label + " " + pyRepr(raw) +
+            " is not a readable date",
+          line: lineNumber
+        });
+      } else {
+        record[field] = parsed;
+        if (parsed.epochUs > asOf.epochUs &&
+            field !== "due") {
+          findings.push({
+            card: cardId, code: "future-date",
+            severity: "error",
+            message: label + " " + fmtDayTime(parsed) +
+              " is after the as-of date " +
+              fmtDayTime(asOf),
+            line: lineNumber
+          });
+        }
+      }
+    });
+    record.is_done_list = record.list_class === "done";
+    record.is_in_progress =
+      record.list_class === "in-progress";
+    record.is_open = !(isArchived ||
+      record.is_done_list);
+    cards.push(record);
+  }
+  var skipped = [];
+  var present = new Set(Object.keys(columns));
+  if (hasChecklist) present.add("checklist");
+  SKIPPED_BY_FIELD.forEach(function (pair) {
+    if (!present.has(pair[0])) skipped.push(pair[1]);
+  });
+  cards.forEach(function (record) {
+    record.skipped_checks = skipped;
+  });
+  return { cards: cards, findings: findings };
+}
+
+function checklistState(card) {
+  if (card.checklist_invalid) return "unknown";
+  var total = card.checklist_total;
+  var complete = card.checklist_complete;
+  if (total !== null && complete !== null) {
+    if (total === 0) return "unknown";
+    return complete >= total ? "complete" : "incomplete";
+  }
+  var percent = card.checklist_percent;
+  if (percent !== null)
+    return percent >= 100 ? "complete" : "incomplete";
+  return "unknown";
+}
+
+function audit(cards, asOf, opts) {
+  opts = opts || defaultOpts();
+  var staleDays = opts.stale_days;
+  var findings = [];
+  function add(card, code, severity, message) {
+    findings.push({
+      card: card.card_id, code: code,
+      severity: severity, message: message,
+      line: card.line
+    });
+  }
+  cards.forEach(function (card) {
+    var isOpen = card.is_open;
+    var created = card.created;
+    var activity = card.last_activity;
+    var due = card.due;
+    var lastTouch = activity || created;
+    var silentDays = lastTouch !== null
+      ? diffDays(asOf, lastTouch) : null;
+    var state = checklistState(card);
+    if (card.is_archived) {
+      add(card, "archived-in-export", "warning",
+        "card is archived but sits in this export, " +
+        "so board counts include dead work");
+    }
+    if (created !== null && activity !== null &&
+        activity.epochUs < created.epochUs) {
+      add(card, "activity-before-created", "error",
+        "Last Activity " + fmtDayTime(activity) +
+        " is before the Created date " +
+        fmtDayTime(created));
+    }
+    if (created !== null && due !== null &&
+        due.days < created.days) {
+      add(card, "due-before-created", "warning",
+        "Due Date " + isoDay(due) +
+        " is before the Created date " +
+        isoDay(created) + ", so the card was " +
+        "overdue the day it was created");
+    }
+    if (card.has_created_column && card.created_blank &&
+        !card.is_archived) {
+      add(card, "missing-created-date", "warning",
+        "card has no Created date, so its age " +
+        "cannot be judged");
+    }
+    if (card.has_due_complete_column &&
+        card.due_complete_raw &&
+        card.due_complete === null) {
+      add(card, "unknown-due-complete", "warning",
+        "Due Complete value " +
+        pyRepr(card.due_complete_raw) +
+        " reads as neither true nor false, so " +
+        "overdue reports will guess at this card");
+    }
+    if (card.is_done_list && !card.is_archived) {
+      if (state === "incomplete") {
+        add(card, "done-list-incomplete-checklist",
+          "error",
+          "card sits in done-like list " +
+          pyRepr(card.list) + " but its checklist " +
+          "is not complete, so the list says " +
+          "shipped and the checklist says otherwise");
+      }
+      if (due !== null && due.days > asOf.days) {
+        add(card, "done-list-future-due", "warning",
+          "card sits in done-like list " +
+          pyRepr(card.list) + " but its Due Date " +
+          isoDay(due) + " is still in the future, " +
+          "so it was moved to done before its own " +
+          "deadline");
+      }
+      if (card.due_complete === false) {
+        add(card, "done-list-due-incomplete", "warning",
+          "card sits in done-like list " +
+          pyRepr(card.list) + " but its due date " +
+          "is not marked complete, so due-date " +
+          "reports still count it as unfinished");
+      }
+    }
+    if (isOpen && card.due_complete === true) {
+      add(card, "due-complete-not-done", "warning",
+        "due date is marked complete but the card " +
+        "still sits in open list " +
+        pyRepr(card.list || "-") + ", so the flag " +
+        "says finished and the board says otherwise");
+    }
+    if (isOpen && state === "complete") {
+      add(card, "checklist-complete-not-done",
+        "warning",
+        "checklist is complete but the card still " +
+        "sits in open list " +
+        pyRepr(card.list || "-") + ", so finished " +
+        "work is inflating the open lists");
+    }
+    var overdue = !!(isOpen && due !== null &&
+      due.days < asOf.days &&
+      card.due_complete !== true);
+    if (overdue) {
+      var days = asOf.days - due.days;
+      add(card, "overdue-open", "error",
+        "card was due " + isoDay(due) + " and is " +
+        "not marked complete, " + days + " " +
+        (days === 1 ? "day" : "days") + " overdue");
+      if (card.is_in_progress) {
+        add(card, "overdue-in-progress", "warning",
+          "overdue card still sits in in-progress " +
+          "list " + pyRepr(card.list) + ", so late " +
+          "work is blocking the active stage");
+      }
+    }
+    if (isOpen) {
+      if (card.has_list_column &&
+          card.list_class === "missing") {
+        add(card, "missing-list", "warning",
+          "open card has no list, so board views " +
+          "hide it while counts still include it");
+      }
+      if (silentDays !== null &&
+          silentDays >= staleDays) {
+        add(card, "stale-open", "warning",
+          "open card has had no activity since " +
+          isoDay(lastTouch) + ", at least " +
+          staleDays + " days before the audit date");
+      }
+      if (created !== null) {
+        var ageDays = diffDays(asOf, created);
+        if (ageDays >= OLD_OPEN_DAYS) {
+          add(card, "very-old-open", "warning",
+            "open card was created " +
+            isoDay(created) + ", " + ageDays +
+            " days before the audit date, and is " +
+            "still open");
+        }
+      }
+      if (card.has_members_column &&
+          !card.members.length) {
+        add(card, "no-members-open", "warning",
+          "open card has no members, so nobody " +
+          "owns the next step");
+      }
+      if (card.has_labels_column &&
+          !card.labels.length) {
+        add(card, "missing-labels-open", "warning",
+          "open card has no labels, so label " +
+          "filters and reports never count it");
+      }
+      if (card.has_description_column &&
+          card.is_in_progress && !card.description) {
+        add(card, "missing-description-active",
+          "warning",
+          "card in active list " + pyRepr(card.list) +
+          " has no description, so whoever picks " +
+          "it up starts from the title alone");
+      }
+    }
+    if (card.has_url_column && !card.is_archived) {
+      if (!card.url) {
+        add(card, "missing-card-url", "warning",
+          "card has no Card URL, so this row " +
+          "cannot be traced back to the live card");
+      } else if (!card.url.toLowerCase()
+          .startsWith("http://") &&
+          !card.url.toLowerCase()
+          .startsWith("https://")) {
+        add(card, "invalid-card-url", "warning",
+          "Card URL " + pyRepr(card.url) +
+          " is not a web address, so the link back " +
+          "to the live card is broken");
+      }
+    }
+    var seenLabels = new Set();
+    for (var i = 0; i < card.labels.length; i++) {
+      var label = card.labels[i];
+      var labelKey = pyStrip(label).toLowerCase();
+      if (seenLabels.has(labelKey)) {
+        add(card, "duplicate-label", "warning",
+          "label " + pyRepr(label) + " appears more " +
+          "than once on this card, so label counts " +
+          "double count it");
+        break;
+      }
+      seenLabels.add(labelKey);
+    }
+  });
+  var firstByTitle = new Map();
+  cards.forEach(function (card) {
+    if (!card.is_open) return;
+    var normalized = normalizeTitle(card.title);
+    if (!normalized ||
+        PLACEHOLDER_TITLES.indexOf(normalized) >= 0)
+      return;
+    var original = firstByTitle.get(normalized);
+    if (original === undefined) {
+      firstByTitle.set(normalized, card);
+    } else {
+      findings.push({
+        card: card.card_id,
+        code: "duplicate-title-open",
+        severity: "warning",
+        message: "open card duplicates the title of " +
+          original.card_id + " (" +
+          pyRepr(card.title) + "), so the board " +
+          "carries the same work twice",
+        line: card.line
+      });
+    }
+  });
+  var labelVariants = new Map();
+  cards.forEach(function (card) {
+    card.labels.forEach(function (label) {
+      var k = pyStrip(label).toLowerCase();
+      if (!labelVariants.has(k))
+        labelVariants.set(k, new Set());
+      labelVariants.get(k).add(pyStrip(label));
+    });
+  });
+  Array.from(labelVariants.keys()).sort(cmpPyStr)
+    .forEach(function (k) {
+      var variants = Array.from(
+        labelVariants.get(k)).sort(cmpPyStr);
+      if (variants.length > 1) {
+        findings.push({
+          card: "board", code: "label-case-variants",
+          severity: "warning",
+          message: "label appears as " +
+            variants.map(pyRepr).join(" and ") +
+            ", spellings that differ only by case, " +
+            "so label filters split one label into " +
+            "several",
+          line: null
+        });
+      }
+    });
+  var openCards = cards.filter(function (card) {
+    return card.is_open;
+  });
+  if (openCards.length) {
+    var listCounts = new Map();
+    openCards.forEach(function (card) {
+      if (card.is_in_progress) {
+        listCounts.set(card.list,
+          (listCounts.get(card.list) || 0) + 1);
+      }
+    });
+    Array.from(listCounts.keys()).sort(cmpPyStr)
+      .forEach(function (listName) {
+        var count = listCounts.get(listName);
+        if (count >= WIP_MIN_CARDS &&
+            count > WIP_SHARE * openCards.length) {
+          findings.push({
+            card: "board", code: "wip-heavy-list",
+            severity: "warning",
+            message: "in-progress list " +
+              pyRepr(listName) + " holds " + count +
+              " of " + openCards.length +
+              " open cards, over " +
+              Math.trunc(WIP_SHARE * 100) +
+              "%, so work is piling up in one stage " +
+              "instead of flowing to done",
+            line: null
+          });
+        }
+      });
+  }
+  return findings;
+}
+
+function riskLevel(score) {
+  if (score >= 20) return "HIGH";
+  if (score >= 6) return "MEDIUM";
+  return "LOW";
+}
+function countTable(values) {
+  var counter = new Map();
+  values.forEach(function (value) {
+    counter.set(value, (counter.get(value) || 0) + 1);
+  });
+  var entries = Array.from(counter.entries());
+  entries.sort(function (a, b) {
+    if (a[1] !== b[1]) return b[1] - a[1];
+    return cmpPyStr(a[0], b[0]);
+  });
+  return new Map(entries);
+}
+
+function summarize(cards, findings, asOf, opts) {
+  opts = opts || defaultOpts();
+  var errors = findings.filter(function (item) {
+    return item.severity === "error";
+  });
+  var warnings = findings.filter(function (item) {
+    return item.severity === "warning";
+  });
+  var byLine = new Map();
+  findings.forEach(function (item) {
+    if (item.line === null ||
+        item.line === undefined) return;
+    if (!byLine.has(item.line)) byLine.set(item.line,
+      [0, 0]);
+    if (item.severity === "error")
+      byLine.get(item.line)[0]++;
+    else byLine.get(item.line)[1]++;
+  });
+  function lineCounts(line) {
+    return byLine.get(line) || [0, 0];
+  }
+  var perCard = cards.map(function (card) {
+    var counts = lineCounts(card.line);
+    var score = 10 * counts[0] + 3 * counts[1];
+    var state = card.is_archived ? "Archived"
+      : (card.is_done_list ? "Done" : "Open");
+    return {
+      card: card.card_id,
+      title: card.title,
+      state: state,
+      list: card.list || "-",
+      members: card.members.length
+        ? card.members.join(", ") : "(no members)",
+      errors: counts[0],
+      warnings: counts[1],
+      score: score,
+      risk: riskLevel(score)
+    };
+  });
+  perCard.sort(function (a, b) {
+    if (a.score !== b.score) return b.score - a.score;
+    return cmpPyStr(a.card, b.card);
+  });
+  var openCards = cards.filter(function (card) {
+    return card.is_open;
+  });
+  var doneCards = cards.filter(function (card) {
+    return card.is_done_list && !card.is_archived;
+  });
+  var archivedCards = cards.filter(function (card) {
+    return card.is_archived;
+  });
+  var overdueCards = openCards.filter(function (card) {
+    return card.due !== null &&
+      card.due.days < asOf.days &&
+      card.due_complete !== true;
+  });
+  function columnPresent(flag) {
+    return cards.some(function (card) {
+      return card[flag];
+    });
+  }
+  var noMembersOpen = columnPresent("has_members_column")
+    ? openCards.filter(function (card) {
+        return !card.members.length;
+      }).length : 0;
+  var missingLabelsOpen =
+    columnPresent("has_labels_column")
+    ? openCards.filter(function (card) {
+        return !card.labels.length;
+      }).length : 0;
+  var staleOpen = 0;
+  openCards.forEach(function (card) {
+    var lastTouch = card.last_activity || card.created;
+    if (lastTouch !== null &&
+        diffDays(asOf, lastTouch) >= opts.stale_days)
+      staleOpen++;
+  });
+  var doneIncomplete = doneCards.filter(function (card) {
+    return checklistState(card) === "incomplete";
+  }).length;
+  var byList = new Map();
+  if (columnPresent("has_list_column")) {
+    byList = countTable(cards.map(function (card) {
+      return card.list || "(no list)";
+    }));
+  }
+  var byLabel = new Map();
+  if (columnPresent("has_labels_column")) {
+    var allLabels = [];
+    cards.forEach(function (card) {
+      card.labels.forEach(function (label) {
+        allLabels.push(label);
+      });
+    });
+    byLabel = countTable(allLabels);
+  }
+  var overdueSet = new Set(overdueCards);
+  var memberTable = new Map();
+  if (columnPresent("has_members_column")) {
+    openCards.forEach(function (card) {
+      var names = card.members.length
+        ? card.members : ["(no members)"];
+      names.forEach(function (name) {
+        if (!memberTable.has(name)) {
+          memberTable.set(name, {
+            member: name, open: 0, overdue: 0,
+            errors: 0, warnings: 0
+          });
+        }
+        var entry = memberTable.get(name);
+        entry.open++;
+        if (overdueSet.has(card)) entry.overdue++;
+        entry.errors += lineCounts(card.line)[0];
+        entry.warnings += lineCounts(card.line)[1];
+      });
+    });
+  }
+  var byMember = Array.from(memberTable.values());
+  byMember.sort(function (a, b) {
+    if (a.open !== b.open) return b.open - a.open;
+    return cmpPyStr(a.member, b.member);
+  });
+  var busiest = null;
+  for (var i = 0; i < byMember.length; i++) {
+    if (byMember[i].member !== "(no members)") {
+      busiest = byMember[i];
+      break;
+    }
+  }
+  if (busiest === null && byMember.length)
+    busiest = byMember[0];
+  var aging = new Map([
+    ["1-7 days", 0], ["8-30 days", 0],
+    ["31-90 days", 0], ["over 90 days", 0]
+  ]);
+  overdueCards.forEach(function (card) {
+    var days = asOf.days - card.due.days;
+    var bucket = days <= 7 ? "1-7 days"
+      : days <= 30 ? "8-30 days"
+      : days <= 90 ? "31-90 days" : "over 90 days";
+    aging.set(bucket, aging.get(bucket) + 1);
+  });
+  var skipped = cards.length
+    ? cards[0].skipped_checks : [];
+  var denom = Math.max(cards.length, 1);
+  var health = Math.max(0, 100 - Math.floor(
+    (100 * errors.length + 20 * warnings.length) /
+    denom));
+  var codeCounts = new Map();
+  findings.forEach(function (item) {
+    codeCounts.set(item.code,
+      (codeCounts.get(item.code) || 0) + 1);
+  });
+  var codeEntries = Array.from(codeCounts.entries());
+  codeEntries.sort(function (a, b) {
+    if (a[1] !== b[1]) return b[1] - a[1];
+    return cmpPyStr(a[0], b[0]);
+  });
+  return {
+    cards: cards.length,
+    findings: findings.length,
+    errors: errors.length,
+    warnings: warnings.length,
+    health_score: health,
+    open_cards: openCards.length,
+    done_cards: doneCards.length,
+    archived_cards: archivedCards.length,
+    overdue_cards: overdueCards.length,
+    no_members_open: noMembersOpen,
+    missing_labels_open: missingLabelsOpen,
+    stale_open: staleOpen,
+    done_incomplete_checklist: doneIncomplete,
+    by_list: byList,
+    by_label: byLabel,
+    by_member: byMember,
+    busiest_member: busiest,
+    overdue_aging: aging,
+    skipped_checks: skipped,
+    findings_by_code: new Map(codeEntries),
+    per_card: perCard
+  };
+}
+
+function renderText(summary, findings, opts, asOf) {
+  var lines = [];
+  lines.push("trello-board-doctor " + VERSION);
+  lines.push("Cards: " + summary.cards +
+    "  Open: " + summary.open_cards +
+    "  Done: " + summary.done_cards +
+    "  Archived: " + summary.archived_cards);
+  lines.push("Audit date: " + fmtDayTime(asOf) +
+    "  Stale limit: " + opts.stale_days + " days");
+  lines.push("Health score: " +
+    summary.health_score + "/100");
+  lines.push("Errors: " + summary.errors +
+    "  Warnings: " + summary.warnings);
+  lines.push("Overdue: " + summary.overdue_cards +
+    "  No members open: " + summary.no_members_open +
+    "  Missing labels open: " +
+    summary.missing_labels_open);
+  lines.push("Stale open: " + summary.stale_open +
+    "  Done with incomplete checklist: " +
+    summary.done_incomplete_checklist);
+  var busiest = summary.busiest_member;
+  if (busiest !== null && busiest.open > 0) {
+    lines.push("Busiest member: " + busiest.member +
+      " with " + busiest.open + " open " +
+      (busiest.open === 1 ? "card" : "cards"));
+  }
+  if (summary.skipped_checks.length) {
+    lines.push("Skipped checks (column absent): " +
+      summary.skipped_checks.join("; "));
+  }
+  [["By list:", summary.by_list],
+   ["By label:", summary.by_label]].forEach(
+    function (pair) {
+      if (pair[1].size) {
+        lines.push("");
+        lines.push(pair[0]);
+        pair[1].forEach(function (count, name) {
+          lines.push("  " + name + ": " + count);
+        });
+      }
+    });
+  if (summary.overdue_cards) {
+    lines.push("Overdue aging:");
+    summary.overdue_aging.forEach(
+      function (count, bucket) {
+        lines.push("  " + bucket + ": " + count);
+      });
+  }
+  if (summary.by_member.length) {
+    lines.push("");
+    lines.push("Open cards per member:");
+    lines.push(padRightCp("member", 20) + " " +
+      padLeftCp("open", 5) + " " +
+      padLeftCp("overdue", 7) + " " +
+      padLeftCp("errors", 6) + " " +
+      padLeftCp("warnings", 8));
+    summary.by_member.forEach(function (entry) {
+      lines.push(padRightCp(cpSlice(entry.member, 20),
+        20) + " " + padLeftCp(entry.open, 5) + " " +
+        padLeftCp(entry.overdue, 7) + " " +
+        padLeftCp(entry.errors, 6) + " " +
+        padLeftCp(entry.warnings, 8));
+    });
+  }
+  lines.push("");
+  lines.push("Per-card health table (riskiest first):");
+  lines.push(padRightCp("card", 12) + " " +
+    padRightCp("title", 28) + " " +
+    padRightCp("state", 9) + " " +
+    padRightCp("list", 14) + " " +
+    padRightCp("members", 16) + " " +
+    padLeftCp("errors", 6) + " " +
+    padLeftCp("warnings", 8) + " " +
+    padLeftCp("score", 5) + " " +
+    padRightCp("risk", 6));
+  summary.per_card.forEach(function (entry) {
+    lines.push(padRightCp(entry.card, 12) + " " +
+      padRightCp(cpSlice(entry.title, 28), 28) + " " +
+      padRightCp(entry.state, 9) + " " +
+      padRightCp(cpSlice(entry.list, 14), 14) + " " +
+      padRightCp(cpSlice(entry.members, 16), 16) +
+      " " + padLeftCp(entry.errors, 6) + " " +
+      padLeftCp(entry.warnings, 8) + " " +
+      padLeftCp(entry.score, 5) + " " +
+      padRightCp(entry.risk, 6));
+  });
+  if (findings.length) {
+    lines.push("");
+    lines.push("Findings by code:");
+    summary.findings_by_code.forEach(
+      function (count, code) {
+        lines.push("  " + code + " x" + count);
+      });
+    lines.push("");
+    lines.push("Findings:");
+    var grouped = new Map();
+    findings.forEach(function (item) {
+      var k = item.severity + "\0" + item.code;
+      if (!grouped.has(k)) grouped.set(k, {
+        severity: item.severity, code: item.code,
+        items: []
+      });
+      grouped.get(k).items.push(item);
+    });
+    var groups = Array.from(grouped.values());
+    groups.sort(function (a, b) {
+      var ra = a.severity === "error" ? 0 : 1;
+      var rb = b.severity === "error" ? 0 : 1;
+      if (ra !== rb) return ra - rb;
+      if (a.items.length !== b.items.length)
+        return b.items.length - a.items.length;
+      return cmpPyStr(a.code, b.code);
+    });
+    groups.forEach(function (group) {
+      lines.push("[" + group.severity.toUpperCase() +
+        "] " + group.code + " x" + group.items.length);
+      var shown = opts.verbose ? group.items
+        : group.items.slice(0, opts.max_examples);
+      shown.forEach(function (item) {
+        lines.push("  " + item.card + ": " +
+          item.message);
+      });
+      if (group.items.length > shown.length) {
+        lines.push("  ... and " +
+          (group.items.length - shown.length) +
+          " more (use --verbose)");
+      }
+    });
+  } else {
+    lines.push("");
+    lines.push("No findings. This export is clean.");
+  }
+  return lines.join("\n") + "\n";
+}
+
+function renderJson(summary, findings, asOf) {
+  var report = {
+    tool: "trello-board-doctor",
+    version: VERSION,
+    as_of: isoDay(asOf) + "T" + pad2(asOf.h) + ":" +
+      pad2(asOf.mi) + ":" + pad2(asOf.s),
+    summary: summary,
+    findings: findings.map(function (item) {
+      return {
+        card: item.card, code: item.code,
+        severity: item.severity, message: item.message
+      };
+    })
+  };
+  return pyJson(report, 0) + "\n";
+}
+
+// Python csv.reader with newline='': a bare CR, a CRLF and
+// an LF all end a record outside quotes, a blank line is an
+// empty row, and a field past the 131072 character limit is
+// fatal.
+function parseCsvRows(text) {
+  var rows = [], pos = 0;
+  while (pos < text.length) {
+    var record = parseNextRecord(text, pos);
+    rows.push(record.cells);
+    pos = record.nextPos;
+  }
+  return rows;
+}
+function parseNextRecord(text, pos) {
+  var row = [], field = "", fieldCp = 0;
+  var state = 0, touched = false;
+  function append(ch) {
+    field += ch;
+    var code = ch.charCodeAt(0);
+    if (code < 0xDC00 || code > 0xDFFF) fieldCp++;
+    if (fieldCp > 131072)
+      throw UsageError("<text> is not a readable CSV file: " +
+        "field larger than field limit (131072)");
+  }
+  function endField() { row.push(field); field = ""; fieldCp = 0; }
+  function finish(nextPos) {
+    if (!touched && row.length === 0 && field === "")
+      return { cells: [], nextPos: nextPos };
+    endField();
+    return { cells: row, nextPos: nextPos };
+  }
+  for (var i = pos; i < text.length; i++) {
+    var ch = text[i];
+    if (state === 2) {
+      if (ch === '"') state = 3; else append(ch);
+      continue;
+    }
+    if (state === 3) {
+      if (ch === '"') { append('"'); state = 2; continue; }
+      state = 1;
+    }
+    if (ch === ",") {
+      endField(); state = 0; touched = true; continue;
+    }
+    if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && i + 1 < text.length &&
+          text[i + 1] === "\n")
+        return finish(i + 2);
+      return finish(i + 1);
+    }
+    if (state === 0 && ch === '"') {
+      state = 2; touched = true; continue;
+    }
+    append(ch); state = 1; touched = true;
+  }
+  return finish(text.length);
+}
+
+
+
+function csvField(value) {
+  var text = String(value);
+  if (/[",\r\n]/.test(text))
+    return '"' + text.replace(/"/g, '""') + '"';
+  return text;
+}
+
+function renderCsv(findings) {
+  var lines = [["card", "code", "severity", "message"]
+    .map(csvField).join(",")];
+  findings.forEach(function (item) {
+    lines.push([item.card, item.code, item.severity,
+                item.message].map(csvField).join(","));
+  });
+  return lines.join("\n") + "\n";
+}
+
+function pickOption(options, names) {
+  for (var i = 0; i < names.length; i++) {
+    if (options[names[i]] !== undefined)
+      return options[names[i]];
+  }
+  return undefined;
+}
+function parsePyInt(value) {
+  var t = asciiDigits(pyStrip(String(value)));
+  if (!/^[+-]?\d(?:_?\d)*$/.test(t)) return null;
+  if (t.replace(/[^0-9]/g, "").length > 4300) return null;
+  return BigInt(t.replace(/_/g, ""));
+}
+function intOption(value, flag, defaultValue) {
+  if (value === undefined || value === null || value === "")
+    return defaultValue;
+  if (typeof value === "number" && Number.isInteger(value))
+    return value;
+  var n = parsePyInt(value);
+  if (n === null) {
+    throw new Error("argument " + flag +
+                    ": invalid int value: " +
+                    pyRepr(String(value)));
+  }
+  return n > 1000000000n ? 1000000000
+    : (n < -1000000000n ? -1000000000 : Number(n));
+}
+function buildRun(inputText, options) {
+  var format = options.format || "text";
+  if (["text", "json", "csv"].indexOf(format) < 0) {
+    throw new Error("argument --format: invalid choice: " +
+      pyRepr(String(format)) +
+      " (choose from 'text', 'json', 'csv')");
+  }
+  if (options.json) format = "json";
+  var failOn = pickOption(options, ["failOn", "fail_on"]);
+  if (failOn !== undefined && failOn !== null &&
+      failOn !== "" &&
+      ["error", "warning", "never"].indexOf(failOn) < 0) {
+    throw new Error("argument --fail-on: invalid choice: " +
+      pyRepr(String(failOn)) +
+      " (choose from 'error', 'warning', 'never')");
+  }
+  var opts = {
+    stale_days: intOption(
+      pickOption(options, ["staleDays", "stale_days"]),
+      "--stale-days", DEFAULT_STALE_DAYS),
+    verbose: !!options.verbose,
+    max_examples: intOption(
+      pickOption(options, ["maxExamples", "max_examples"]),
+      "--max-examples", DEFAULT_MAX_EXAMPLES)
+  };
+  if (opts.stale_days < 0)
+    throw UsageError("--stale-days must be at least 0");
+  if (opts.max_examples < 0)
+    throw UsageError("--max-examples must be at least 0");
+  var asOfRaw = pickOption(options, ["asOf", "as_of"]);
+  var asOf;
+  if (asOfRaw === undefined || asOfRaw === null ||
+      asOfRaw === "") {
+    var now = new Date();
+    asOf = makeDateTime(now.getUTCFullYear(),
+      now.getUTCMonth() + 1, now.getUTCDate(),
+      now.getUTCHours(), now.getUTCMinutes(),
+      now.getUTCSeconds(),
+      now.getUTCMilliseconds() * 1000, 0);
+  } else {
+    asOf = parseTimestamp(String(asOfRaw));
+    if (asOf === null) {
+      throw UsageError("--as-of " +
+                       pyRepr(String(asOfRaw)) +
+                       " is not a readable date");
+    }
+  }
+  var parsed = parseCsvText(inputText, asOf);
+  var findings = parsed.findings.concat(
+    audit(parsed.cards, asOf, opts));
+  var summary = summarize(parsed.cards, findings,
+                          asOf, opts);
+  return {
+    format: format, findings: findings,
+    summary: summary, opts: opts, asOf: asOf
+  };
+}
+// window.runTool(inputText, options): inputText is the
+// Trello board CSV export. Options mirror the CLI
+// flags: format ("text", "json" or "csv"), json, check,
+// strict, failOn, staleDays, asOf, verbose and
+// maxExamples. Snake case spellings of the option names
+// are accepted too. check, strict and failOn only set
+// the CLI exit code, so they never change the printed
+// report. Fatal errors return a string starting with
+// "ERROR: ".
+window.runTool = function (inputText, options) {
+  options = options || {};
+  try {
+    var run = buildRun(inputText, options);
+    if (run.format === "json")
+      return renderJson(run.summary, run.findings,
+                        run.asOf);
+    if (run.format === "csv")
+      return renderCsv(run.findings);
+    return renderText(run.summary, run.findings,
+                      run.opts, run.asOf);
+  } catch (e) {
+    return "ERROR: " + e.message + "\n";
+  }
+};
+</script>
+<script>
+var SAMPLE = "Card ID,List,Card Name,Description,Members,Labels,Due Date,Due Complete,Date Created,Last Activity,Checklist,Attachments,Card URL,Archived\r\nC101,Doing,Fix login redirect,Users land on the home page.,Sara Kim,bug,2026-12-20,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c101,false\r\nC102,Doing,Repair password reset,Users land on the home page.,Ana Ruiz,Bug,2026-11-25,false,2026-11-01,2026-12-22,1/3,1,https://trello.com/c/c102,false\r\nC103,Doing,Update billing page,,Tom Reed,billing,2026-12-10,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c103,false\r\nC104,Doing,Add export button,Users land on the home page.,Maya Chen,feature,2027-01-10,false,2026-12-15,2026-12-22,5/5,1,https://trello.com/c/c104,false\r\nC105,Doing,Speed up search,Users land on the home page.,,,2027-01-11,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c105,false\r\nC106,Doing,Fix login redirect,Users land on the home page.,Ana Ruiz,bug,2027-01-12,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c106,false\r\nC107,Doing,Old migration cleanup,Users land on the home page.,Ana Ruiz,data,2027-01-15,false,2026-08-01,2026-11-01,1/3,1,https://trello.com/c/c107,false\r\nC108,Doing,Broken checklist card,Users land on the home page.,Tom Reed,ops,2027-01-09,false,2026-12-15,2026-12-22,6/5,1,https://trello.com/c/c108,false\r\nC109,Doing,Attachment mess,Users land on the home page.,Maya Chen,ops,2027-01-09,false,2026-12-15,2026-12-22,1/3,-2,https://trello.com/c/c109,false\r\nC110,Doing,Missing link card,Users land on the home page.,Tom Reed,docs,2027-01-09,false,2026-12-15,2026-12-22,1/3,1,,false\r\nC111,To Do,Write onboarding email,Users land on the home page.,Tom Reed,copy,2026-12-01,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c111,false\r\nC112,To Do,Plan pricing test,Users land on the home page.,Maya Chen,pricing,2027-01-14,true,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c112,false\r\nC101,To Do,Duplicate id card,Users land on the home page.,Ana Ruiz,ops,2027-01-14,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c101,false\r\n,To Do,Card without id,Users land on the home page.,Maya Chen,ops,2027-01-14,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/,false\r\nC115,To Do,,Users land on the home page.,Sara Kim,ops,2027-01-14,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c115,false\r\nC116,Backlog,Someday redesign,Users land on the home page.,,,,false,2026-09-01,2026-10-01,0/2,1,https://trello.com/c/c116,false\r\nC117,To Do,Bad due date card,Users land on the home page.,Ana Ruiz,ops,next Friday,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c117,false\r\nC118,To Do,Future created card,Users land on the home page.,Tom Reed,ops,2027-01-14,false,2027-01-01,2026-12-22,1/3,1,https://trello.com/c/c118,false\r\nC119,To Do,Backwards activity card,Users land on the home page.,Maya Chen,ops,2027-01-14,false,2026-12-15,2026-12-10,1/3,1,https://trello.com/c/c119,false\r\nC120,To Do,Due before created card,Users land on the home page.,Sara Kim,ops,2026-12-01,true,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c120,false\r\nC121,To Do,No created date card,Users land on the home page.,Ana Ruiz,ops,2027-01-14,false,,2026-12-22,1/3,1,https://trello.com/c/c121,false\r\nC122,,Listless card,Users land on the home page.,Tom Reed,ops,2027-01-14,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c122,false\r\nC123,To Do,Odd flag card,Users land on the home page.,Maya Chen,ops,2027-01-14,maybe,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c123,false\r\nC124,To Do,Broken link card,Users land on the home page.,Sara Kim,ops,2027-01-14,false,2026-12-15,2026-12-22,1/3,1,trello.com/c/c124,false\r\nC125,To Do,Wordy attachments card,Users land on the home page.,Ana Ruiz,ops,2027-01-14,false,2026-12-15,2026-12-22,1/3,many,https://trello.com/c/c125,false\r\nC126,Done,Ship checkout fix,Users land on the home page.,Tom Reed,release,2026-12-20,false,2026-12-15,2026-12-20,2/5,1,https://trello.com/c/c126,false\r\nC127,Done,Launch landing page,Users land on the home page.,Tom Reed,release,2027-01-20,false,2026-12-15,2026-12-20,3/3,1,https://trello.com/c/c127,false\r\nC128,Shipped,Release mobile app,Users land on the home page.,Maya Chen,mobile,2026-12-18,true,2026-12-15,2026-12-18,4/4,1,https://trello.com/c/c128,false\r\nC129,Done,Close old tickets,Users land on the home page.,Ana Ruiz,support,2026-12-15,true,2026-12-15,2026-12-15,2/2,1,https://trello.com/c/c129,true\r\nC130,Done,Archive sprint board,Users land on the home page.,Maya Chen,ops,2026-12-15,true,2026-12-15,2026-12-15,1/1,1,https://trello.com/c/c130,true\r\nC131,To Do,Prepare investor update,Users land on the home page.,Ana Ruiz,ops; ops,2027-01-16,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c131,false\r\nC132,Backlog,Research new markets,Users land on the home page.,Tom Reed,research,2027-01-18,false,2026-12-15,2026-12-22,0/3,1,https://trello.com/c/c132,false\r\nC133,In Review,Review homepage copy,Users land on the home page.,Maya Chen,copy,2026-12-22,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c133,false\r\nC134,To Do,Book venue for offsite,Users land on the home page.,Sara Kim,ops,2027-01-19,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c134,false\r\nC135,To Do,Malformed row with,an unquoted comma,extra\r\n";
+var inputEl = document.getElementById("input");
+var outEl = document.getElementById("out");
+var formatEl = document.getElementById("opt-format");
+var asOfEl = document.getElementById("opt-as-of");
+var staleDaysEl = document.getElementById("opt-stale-days");
+var failOnEl = document.getElementById("opt-fail-on");
+var maxEl = document.getElementById("opt-max");
+var jsonEl = document.getElementById("opt-json");
+var checkEl = document.getElementById("opt-check");
+var strictEl = document.getElementById("opt-strict");
+var verboseEl = document.getElementById("opt-verbose");
+var lastReport = "";
+function loadFile(file) {
+  if (!file) return;
+  var reader = new FileReader();
+  reader.onload = function () {
+    inputEl.value = String(reader.result || "");
+    runNow();
+  };
+  reader.readAsText(file);
+}
+document.getElementById("file").addEventListener("change", function (ev) {
+  loadFile(ev.target.files && ev.target.files[0]);
+});
+inputEl.addEventListener("dragover", function (ev) {
+  ev.preventDefault();
+});
+inputEl.addEventListener("drop", function (ev) {
+  ev.preventDefault();
+  var files = ev.dataTransfer && ev.dataTransfer.files;
+  if (files && files.length) {
+    loadFile(files[0]);
+  } else if (ev.dataTransfer) {
+    inputEl.value = ev.dataTransfer.getData("text/plain");
+    runNow();
+  }
+});
+function currentOptions() {
+  return {
+    format: formatEl.value,
+    asOf: asOfEl.value === "" ? undefined : asOfEl.value,
+    staleDays: staleDaysEl.value,
+    failOn: failOnEl.value,
+    maxExamples: maxEl.value,
+    json: jsonEl.checked,
+    check: checkEl.checked,
+    strict: strictEl.checked,
+    verbose: verboseEl.checked
+  };
+}
+function runNow() {
+  try {
+    lastReport = window.runTool(inputEl.value, currentOptions());
+    outEl.textContent = lastReport;
+  } catch (e) {
+    lastReport = "ERROR: " + e.message + "\n";
+    outEl.textContent = lastReport;
+  }
+}
+function loadSample() {
+  inputEl.value = SAMPLE;
+  formatEl.value = "text";
+  asOfEl.value = "2026-12-25";
+  staleDaysEl.value = "30";
+  failOnEl.value = "error";
+  maxEl.value = "5";
+  jsonEl.checked = false;
+  checkEl.checked = false;
+  strictEl.checked = false;
+  verboseEl.checked = false;
+}
+function downloadText(text, name) {
+  var blob = new Blob([text], { type: "text/plain" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+document.getElementById("sample").addEventListener("click", function () {
+  loadSample();
+  runNow();
+});
+document.getElementById("run").addEventListener("click", runNow);
+document.getElementById("download").addEventListener("click", function () {
+  var text = lastReport || outEl.textContent;
+  var isJson = jsonEl.checked || formatEl.value === "json";
+  downloadText(text, isJson
+    ? "trello-board-report.json"
+    : (formatEl.value === "csv" ? "trello-board-report.csv"
+                                : "trello-board-report.txt"));
+});
+loadSample();
+runNow();
+</script>
+</body>
+</html>

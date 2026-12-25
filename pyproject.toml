@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trello-board-doctor"
+version = "1.0.0"
+description = "Offline auditor for a Trello board CSV export: overdue, stale, unowned and unlabeled open cards, duplicate card ids and titles, Done-list checklist and due-date contradictions, label case variants, archived cards in the export, and WIP-heavy lists"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+
+[project.scripts]
+trello-board-doctor = "trello_board_doctor:main_entry"
+
+[tool.setuptools]
+py-modules = ["trello_board_doctor"]

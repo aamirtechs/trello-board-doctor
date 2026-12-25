@@ -1,0 +1,13 @@
+Card ID,List,Card Name,Description,Members,Labels,Due Date,Due Complete,Date Created,Last Activity,Checklist,Attachments,Card URL,Archived
+C301,Doing,Refresh help center,Users land on the home page.,Ana Ruiz,docs,2027-01-15,false,2026-08-01,2026-11-01,1/3,1,https://trello.com/c/c301,false
+C302,To Do,Triage support inbox,Users land on the home page.,,,2027-01-05,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c302,false
+C303,To Do,Write launch post,Users land on the home page.,Sara Kim,copy,2027-01-10,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c303,false
+C304,To Do,Write launch post,Users land on the home page.,Tom Reed,copy,2027-01-11,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c304,false
+C305,Done,Ship pricing page,Users land on the home page.,Sara Kim,release,2027-01-04,false,2026-12-15,2026-12-20,3/3,1,https://trello.com/c/c305,false
+C306,Done,Archive old campaigns,Users land on the home page.,Ana Ruiz,marketing,2026-12-20,true,2026-12-15,2026-12-20,2/2,1,https://trello.com/c/c306,true
+C307,Doing,Migrate product data,,Ana Ruiz,data,2027-01-07,false,2026-12-15,2026-12-22,5/5,1,https://trello.com/c/c307,false
+C308,Doing,Fix checkout totals,Users land on the home page.,Maya Chen,bug,2027-01-06,false,2026-12-15,2026-12-22,1/3,1,,false
+C309,Doing,Polish onboarding screen,Users land on the home page.,Sara Kim,Bug,2027-01-06,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c309,false
+C310,To Do,Review analytics setup,Users land on the home page.,Tom Reed,data,2026-12-20,true,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c310,false
+C311,Doing,Prepare board update,Users land on the home page.,Maya Chen,ops,2027-01-09,false,,2026-12-22,1/3,1,https://trello.com/c/c311,false
+C312,To Do,Plan winter campaign,Users land on the home page.,Ana Ruiz,ops; ops,2027-01-13,false,2026-12-15,2026-12-22,1/3,1,https://trello.com/c/c312,false
