@@ -438,7 +438,7 @@ def parse_csv_text(text, as_of):
     return _parse_reader(reader, "<text>", as_of)
 
 
-def parse_csv(path, as_of):
+def parse_csv(path, as_of, encoding=None):
     """Parse a Trello board CSV export.
 
     Returns (cards, findings). Rows with the wrong
@@ -446,12 +446,15 @@ def parse_csv(path, as_of):
     crash. A UTF-8 BOM header is handled. Extra
     columns are ignored. The path "-" reads from stdin.
     """
-    if path == "-":
+    if path == "-" and encoding is None:
         reader = csv.reader(sys.stdin)
         return _parse_reader(reader, "stdin", as_of)
     try:
-        handle = open(path, newline="",
-                      encoding="utf-8-sig")
+        handle = open(sys.stdin.fileno() if path == "-" else path,
+                      newline="", closefd=path != "-",
+                      encoding="utf-8-sig" if encoding is None else encoding)
+    except LookupError as exc:
+        raise ValueError("invalid input encoding: %s" % exc) from exc
     except OSError as exc:
         raise ValueError("cannot read %s: %s" % (path, exc))
     with handle:
@@ -1311,6 +1314,9 @@ def build_parser():
     parser.add_argument("csv_file",
                         help="Trello board CSV to audit, "
                         "or - to read from stdin")
+    parser.add_argument("--encoding", metavar="NAME",
+                        help="input encoding, e.g. latin-1 or cp1252 "
+                             "(default for files: utf-8-sig)")
     parser.add_argument(
         "--stale-days", type=int,
         default=DEFAULT_STALE_DAYS,
@@ -1377,7 +1383,7 @@ def main(argv=None):
         "verbose": args.verbose,
     })
     try:
-        cards, findings = parse_csv(args.csv_file, as_of)
+        cards, findings = parse_csv(args.csv_file, as_of, args.encoding)
     except ValueError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2

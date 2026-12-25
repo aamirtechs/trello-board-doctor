@@ -123,6 +123,7 @@ cat board.csv | python3 trello_board_doctor.py -
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `csv_file` | required | Trello board CSV path, or `-` for stdin |
+| `--encoding NAME` | UTF-8 with optional BOM for files | Input encoding for files or piped bytes, e.g. `latin-1` or `cp1252`; output is unchanged |
 | `--format text\|json\|csv` | `text` | Report format; csv is one finding per row |
 | `--json` | off | Shortcut for `--format json` |
 | `--check` | off | CI gate: exit 1 when any error is found |
@@ -407,7 +408,7 @@ exports over time, not a grade.
 python3 -m unittest discover -s tests
 ```
 
-138 tests, zero dependencies. Examples live in
+141 tests, zero dependencies. Examples live in
 `examples/` and are covered by the test suite, so the
 numbers in this README cannot drift silently.
 

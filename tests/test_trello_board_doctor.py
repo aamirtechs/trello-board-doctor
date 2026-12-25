@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -763,6 +764,33 @@ class TestCli(unittest.TestCase):
         handle.close()
         self.addCleanup(os.unlink, handle.name)
         return handle.name
+
+    def test_legacy_encoding_preserves_member_names(self):
+        data = HEADER_LINE + "\n" + make_row(members="Ana García") + "\n"
+        path = self.write_temp("")
+        with open(path, "wb") as handle:
+            handle.write(data.encode("latin-1"))
+        args = [path, "--as-of", "2026-12-25"]
+        code, output, _ = self.run_cli(args + ["--encoding", "latin-1"])
+        self.assertEqual(code, 0)
+        self.assertIn("Ana García", output)
+        code, _, err = self.run_cli(args)
+        self.assertEqual(code, 2)
+        self.assertIn("decode", err)
+
+    def test_unknown_input_encoding_exits_two(self):
+        code, _, err = self.run_cli([os.path.join(EXAMPLES, "clean.csv"),
+                                     "--encoding", "not-an-encoding"])
+        self.assertEqual(code, 2)
+        self.assertIn("not-an-encoding", err)
+
+    def test_stdin_accepts_windows_1252(self):
+        data = HEADER_LINE + "\n" + make_row(members="Sam Œil") + "\n"
+        result = subprocess.run([sys.executable, "-X", "utf8", doctor.__file__, "-", "--encoding",
+                                 "cp1252", "--as-of", "2026-12-25"],
+                                input=data.encode("cp1252"), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Sam Œil", result.stdout.decode())
 
     def test_clean_exit_0(self):
         path = self.write_temp(HEADER_LINE + "\n" + make_row() + "\n")
