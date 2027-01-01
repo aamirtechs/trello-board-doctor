@@ -462,10 +462,17 @@ def parse_csv(path, as_of, encoding=None):
         return _parse_reader(reader, path, as_of)
 
 
+class _ParsedCards(list):
+    """Retain the header even when there are no valid rows."""
+
+    def __init__(self, columns):
+        super().__init__()
+        self.columns = frozenset(columns)
+
+
 def _parse_reader(reader, source, as_of):
     """Parse rows from a csv reader into cards and findings."""
     findings = []
-    cards = []
     try:
         header = next(reader)
     except StopIteration:
@@ -506,6 +513,7 @@ def _parse_reader(reader, source, as_of):
     has_checklist = ("checklist" in columns
                      or "checklist_complete" in columns
                      or "checklist_total" in columns)
+    cards = _ParsedCards(columns)
     seen_ids = set()
     for line_number, row in enumerate(reader, start=2):
         if not row or all(not value.strip() for value in row):
@@ -1051,21 +1059,15 @@ def summarize(cards, findings, as_of, opts=None):
                      and card["due"].date() < as_of.date()
                      and card["due_complete"] is not True]
 
-    def column_present(flag):
+    def column_present(field):
+        if isinstance(cards, _ParsedCards):
+            return field in cards.columns
+        flag = "has_" + field + "_column"
         return any(card[flag] for card in cards)
 
-    no_members_open = (
-        sum(1 for card in open_cards if not card["members"])
-        if column_present("has_members_column") else 0)
-    missing_labels_open = (
-        sum(1 for card in open_cards if not card["labels"])
-        if column_present("has_labels_column") else 0)
-    stale_open = 0
-    for card in open_cards:
-        last_touch = card["last_activity"] or card["created"]
-        if last_touch is not None and (
-                as_of - last_touch).days >= opts["stale_days"]:
-            stale_open += 1
+    has_list = column_present("list")
+    has_members = column_present("members")
+    has_labels = column_present("labels")
     done_incomplete_checklist = sum(
         1 for card in done_cards
         if checklist_state(card) == "incomplete")
@@ -1077,18 +1079,41 @@ def summarize(cards, findings, as_of, opts=None):
                                              item[0])))
 
     by_list = {}
-    if column_present("has_list_column"):
+    if has_list:
         by_list = count_table(
             card["list"] or "(no list)" for card in cards)
     by_label = {}
-    if column_present("has_labels_column"):
+    if has_labels:
         by_label = count_table(
             label for card in cards
             for label in card["labels"])
 
     overdue_ids = {id(card) for card in overdue_cards}
+    by_list_hygiene = {
+        name: {"open": 0, "stale": 0, "overdue": 0,
+               "no_members": 0, "missing_labels": 0}
+        for name in by_list
+    }
+    stale_open = no_members_open = missing_labels_open = 0
+    for card in open_cards:
+        last_touch = card["last_activity"] or card["created"]
+        stale = (last_touch is not None and
+                 (as_of - last_touch).days >= opts["stale_days"])
+        no_members = has_members and not card["members"]
+        missing_labels = has_labels and not card["labels"]
+        stale_open += stale
+        no_members_open += no_members
+        missing_labels_open += missing_labels
+        if has_list:
+            entry = by_list_hygiene[card["list"] or "(no list)"]
+            entry["open"] += 1
+            entry["stale"] += stale
+            entry["overdue"] += id(card) in overdue_ids
+            entry["no_members"] += no_members
+            entry["missing_labels"] += missing_labels
+
     member_table = {}
-    if column_present("has_members_column"):
+    if has_members:
         for card in open_cards:
             names = card["members"] or ["(no members)"]
             for name in names:
@@ -1131,7 +1156,7 @@ def summarize(cards, findings, as_of, opts=None):
         0, 100 - (100 * len(errors)
                   + 20 * len(warnings)) // denom)
     by_code = Counter(item.code for item in findings)
-    return {
+    summary = {
         "cards": len(cards),
         "findings": len(findings),
         "errors": len(errors),
@@ -1157,6 +1182,9 @@ def summarize(cards, findings, as_of, opts=None):
             key=lambda item: (-item[1], item[0]))),
         "per_card": per_card,
     }
+    if has_list:
+        summary["by_list_hygiene"] = by_list_hygiene
+    return summary
 
 
 def render_text(summary, findings, opts, as_of):
@@ -1210,6 +1238,17 @@ def render_text(summary, findings, opts, as_of):
         for bucket, count in \
                 summary["overdue_aging"].items():
             lines.append("  %s: %d" % (bucket, count))
+    if summary.get("by_list_hygiene"):
+        lines.append("")
+        lines.append("Hygiene by list:")
+        lines.append("%-20s %5s %5s %7s %10s %14s"
+                     % ("list", "open", "stale", "overdue",
+                        "no members", "missing labels"))
+        for name, entry in summary["by_list_hygiene"].items():
+            lines.append("%-20s %5d %5d %7d %10d %14d"
+                         % (name, entry["open"], entry["stale"],
+                            entry["overdue"], entry["no_members"],
+                            entry["missing_labels"]))
     if summary["by_member"]:
         lines.append("")
         lines.append("Open cards per member:")

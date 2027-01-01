@@ -144,7 +144,7 @@ the file is not a Trello board export).
 
 Real output from the bundled messy sample
 (`examples/sample.csv`, 35 data rows, one of them
-malformed, so 34 cards), first 45 lines:
+malformed, so 34 cards), first 55 lines:
 
 ```text
 trello-board-doctor 1.0.0
@@ -184,6 +184,16 @@ Overdue aging:
   8-30 days: 3
   31-90 days: 0
   over 90 days: 0
+
+Hygiene by list:
+list                  open stale overdue no members missing labels
+To Do                   15     0       1          0              0
+Doing                   10     1       3          1              1
+Done                     0     0       0          0              0
+Backlog                  2     1       0          1              1
+(no list)                1     0       0          0              0
+In Review                1     0       1          0              0
+Shipped                  0     0       0          0              0
 
 Open cards per member:
 member                open overdue errors warnings
@@ -344,6 +354,15 @@ score 10 per error and 3 per warning; HIGH at 20 or
 more, MEDIUM at 6 or more), findings by code, and
 the skipped checks when optional columns are absent.
 
+When `List` or an alias is present, `Hygiene by list`
+counts only open cards, in the same order as `By list`.
+Blank cells appear under `(no list)`. Lists with only
+done or archived cards show zeros. In JSON,
+`summary.by_list_hygiene` maps each list name to
+`open`, `stale`, `overdue`, `no_members`, and
+`missing_labels` counts. Without a list column,
+both the table and the JSON key are omitted.
+
 ## Health score
 
 ```text
@@ -408,7 +427,7 @@ exports over time, not a grade.
 python3 -m unittest discover -s tests
 ```
 
-141 tests, zero dependencies. Examples live in
+145 tests, zero dependencies. Examples live in
 `examples/` and are covered by the test suite, so the
 numbers in this README cannot drift silently.
 

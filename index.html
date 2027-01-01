@@ -891,6 +891,8 @@ function parseCsvText(text, asOf) {
   }
   var skipped = [];
   var present = new Set(Object.keys(columns));
+  // Retain the header even when there are no valid rows.
+  cards.columns = present;
   if (hasChecklist) present.add("checklist");
   SKIPPED_BY_FIELD.forEach(function (pair) {
     if (!present.has(pair[0])) skipped.push(pair[1]);
@@ -1258,38 +1260,27 @@ function summarize(cards, findings, asOf, opts) {
       card.due.days < asOf.days &&
       card.due_complete !== true;
   });
-  function columnPresent(flag) {
+  function columnPresent(field) {
+    if (cards.columns) return cards.columns.has(field);
+    var flag = "has_" + field + "_column";
     return cards.some(function (card) {
       return card[flag];
     });
   }
-  var noMembersOpen = columnPresent("has_members_column")
-    ? openCards.filter(function (card) {
-        return !card.members.length;
-      }).length : 0;
-  var missingLabelsOpen =
-    columnPresent("has_labels_column")
-    ? openCards.filter(function (card) {
-        return !card.labels.length;
-      }).length : 0;
-  var staleOpen = 0;
-  openCards.forEach(function (card) {
-    var lastTouch = card.last_activity || card.created;
-    if (lastTouch !== null &&
-        diffDays(asOf, lastTouch) >= opts.stale_days)
-      staleOpen++;
-  });
+  var hasList = columnPresent("list");
+  var hasMembers = columnPresent("members");
+  var hasLabels = columnPresent("labels");
   var doneIncomplete = doneCards.filter(function (card) {
     return checklistState(card) === "incomplete";
   }).length;
   var byList = new Map();
-  if (columnPresent("has_list_column")) {
+  if (hasList) {
     byList = countTable(cards.map(function (card) {
       return card.list || "(no list)";
     }));
   }
   var byLabel = new Map();
-  if (columnPresent("has_labels_column")) {
+  if (hasLabels) {
     var allLabels = [];
     cards.forEach(function (card) {
       card.labels.forEach(function (label) {
@@ -1299,8 +1290,35 @@ function summarize(cards, findings, asOf, opts) {
     byLabel = countTable(allLabels);
   }
   var overdueSet = new Set(overdueCards);
+  var byListHygiene = new Map();
+  byList.forEach(function (count, name) {
+    byListHygiene.set(name, {
+      open: 0, stale: 0, overdue: 0,
+      no_members: 0, missing_labels: 0
+    });
+  });
+  var staleOpen = 0, noMembersOpen = 0, missingLabelsOpen = 0;
+  openCards.forEach(function (card) {
+    var lastTouch = card.last_activity || card.created;
+    var stale = lastTouch !== null &&
+      diffDays(asOf, lastTouch) >= opts.stale_days;
+    var noMembers = hasMembers && !card.members.length;
+    var missingLabels = hasLabels && !card.labels.length;
+    if (stale) staleOpen++;
+    if (noMembers) noMembersOpen++;
+    if (missingLabels) missingLabelsOpen++;
+    if (hasList) {
+      var entry = byListHygiene.get(card.list || "(no list)");
+      entry.open++;
+      if (stale) entry.stale++;
+      if (overdueSet.has(card)) entry.overdue++;
+      if (noMembers) entry.no_members++;
+      if (missingLabels) entry.missing_labels++;
+    }
+  });
+
   var memberTable = new Map();
-  if (columnPresent("has_members_column")) {
+  if (hasMembers) {
     openCards.forEach(function (card) {
       var names = card.members.length
         ? card.members : ["(no members)"];
@@ -1360,7 +1378,7 @@ function summarize(cards, findings, asOf, opts) {
     if (a[1] !== b[1]) return b[1] - a[1];
     return cmpPyStr(a[0], b[0]);
   });
-  return {
+  var summary = {
     cards: cards.length,
     findings: findings.length,
     errors: errors.length,
@@ -1383,6 +1401,8 @@ function summarize(cards, findings, asOf, opts) {
     findings_by_code: new Map(codeEntries),
     per_card: perCard
   };
+  if (hasList) summary.by_list_hygiene = byListHygiene;
+  return summary;
 }
 
 function renderText(summary, findings, opts, asOf) {
@@ -1432,6 +1452,24 @@ function renderText(summary, findings, opts, asOf) {
       function (count, bucket) {
         lines.push("  " + bucket + ": " + count);
       });
+  }
+  if (summary.by_list_hygiene && summary.by_list_hygiene.size) {
+    lines.push("");
+    lines.push("Hygiene by list:");
+    lines.push(padRightCp("list", 20) + " " +
+      padLeftCp("open", 5) + " " +
+      padLeftCp("stale", 5) + " " +
+      padLeftCp("overdue", 7) + " " +
+      padLeftCp("no members", 10) + " " +
+      padLeftCp("missing labels", 14));
+    summary.by_list_hygiene.forEach(function (entry, name) {
+      lines.push(padRightCp(name, 20) + " " +
+        padLeftCp(entry.open, 5) + " " +
+        padLeftCp(entry.stale, 5) + " " +
+        padLeftCp(entry.overdue, 7) + " " +
+        padLeftCp(entry.no_members, 10) + " " +
+        padLeftCp(entry.missing_labels, 14));
+    });
   }
   if (summary.by_member.length) {
     lines.push("");

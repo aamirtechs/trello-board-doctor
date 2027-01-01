@@ -662,6 +662,60 @@ class TestSummaryAndRender(unittest.TestCase):
         self.assertEqual(summary["by_list"]["Doing"], 1)
         self.assertEqual(summary["by_label"]["bug"], 1)
 
+    def test_hygiene_by_list(self):
+        text = ("ID,List,Members,Labels,Due Date,Due Complete,"
+                "Created,Last Activity,Archived\n"
+                "C1,Doing,none,bug,2026-12-24,false,2026-12-01,2026-12-11,false\n"
+                "C2,Doing,,ops,2026-12-20,true,2026-12-01,2026-12-22,false\n"
+                "C3,Doing,Ana,ops,2026-12-25,false,2026-12-01,,false\n"
+                "C4,Doing,,,2026-12-20,false,2026-12-01,,true\n"
+                "C5,Backlog,Tom,,2026-12-22,false,2026-12-09,2026-12-18,false\n"
+                "C6,Backlog,Sue,ops,2026-12-23,false,2026-12-10,2026-12-20,false\n")
+        opts = doctor.default_opts()
+        opts["stale_days"] = 14
+        cards, findings = audit_text(text, **opts)
+        summary = doctor.summarize(cards, findings, AS_OF, opts)
+        report = json.loads(doctor.render_json(summary, findings, AS_OF))
+        self.assertEqual(report["summary"]["by_list_hygiene"], {
+            "Doing": {"open": 3, "stale": 2, "overdue": 1,
+                      "no_members": 2, "missing_labels": 0},
+            "Backlog": {"open": 2, "stale": 0, "overdue": 2,
+                        "no_members": 0, "missing_labels": 1},
+        })
+        lines = doctor.render_text(summary, findings, opts, AS_OF).splitlines()
+        start = lines.index("Hygiene by list:") + 1
+        self.assertEqual([line.split() for line in lines[start:start + 3]], [
+            ["list", "open", "stale", "overdue", "no", "members", "missing", "labels"],
+            ["Doing", "3", "2", "1", "2", "0"],
+            ["Backlog", "2", "0", "2", "0", "1"],
+        ])
+
+    def test_hygiene_list_alias_and_blank_list(self):
+        cards, findings = audit_text("ID,Status\nC1,\nC2,Done\n")
+        summary = doctor.summarize(cards, findings, AS_OF)
+        self.assertEqual(summary["by_list_hygiene"], {
+            "(no list)": {"open": 1, "stale": 0, "overdue": 0,
+                          "no_members": 0, "missing_labels": 0},
+            "Done": {"open": 0, "stale": 0, "overdue": 0,
+                     "no_members": 0, "missing_labels": 0},
+        })
+
+    def test_hygiene_without_list_column(self):
+        cards, findings = audit_text("ID,Members,Labels,Due Date\n"
+                                     "C1,,,2026-12-20\n")
+        summary = doctor.summarize(cards, findings, AS_OF)
+        report = json.loads(doctor.render_json(summary, findings, AS_OF))
+        self.assertNotIn("by_list_hygiene", report["summary"])
+        self.assertEqual(report["summary"]["by_list"], {})
+        text = doctor.render_text(summary, findings, doctor.default_opts(), AS_OF)
+        self.assertNotIn("Hygiene by list:", text)
+        self.assertIn("Overdue: 1  No members open: 1  Missing labels open: 1", text)
+
+    def test_hygiene_header_only(self):
+        cards, findings = audit_text("ID,List\n")
+        summary = doctor.summarize(cards, findings, AS_OF)
+        self.assertEqual(summary["by_list_hygiene"], {})
+
     def test_overdue_aging_buckets(self):
         cards, findings = audit_rows([
             make_row(due="2026-12-20"),
